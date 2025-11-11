@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Day 3: Caching + Django Fix</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Base Component Styling */
+        .component {
+            min-height: 60px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-weight: 600;
+            transition: all 0.3s ease-in-out;
+            border-radius: 0.75rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.06);
+            border: 2px solid;
+            position: relative;
+            padding: 1rem 1.5rem;
+        }
+
+        /* Keyframes for animation */
+        @keyframes pulse-blue {
+            0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7); }
+            70% { transform: scale(1.02); box-shadow: 0 0 0 10px rgba(59, 130, 246, 0); }
+            100% { transform: scale(1); }
+        }
+        @keyframes pulse-green {
+            0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+            70% { transform: scale(1.02); box-shadow: 0 0 0 10px rgba(34, 197, 94, 0); }
+            100% { transform: scale(1); }
+        }
+        @keyframes pulse-red {
+            0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { transform: scale(1.02); box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+            100% { transform: scale(1); }
+        }
+
+        .animate-active-blue { animation: pulse-blue 0.8s ease-out; }
+        .animate-active-green { animation: pulse-green 0.8s ease-out; }
+        .animate-active-red { animation: pulse-red 0.8s ease-out; }
+        
+        /* Code block styling */
+        pre {
+            background-color: #1f2937; /* gray-900 */
+            color: #d1d5db; /* gray-300 */
+            padding: 1rem;
+            border-radius: 0.5rem;
+            overflow-x: auto;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 0.875rem;
+        }
+        pre .comment { color: #6b7280; } /* gray-500 */
+        pre .keyword { color: #c084fc; } /* purple-400 */
+        pre .string { color: #a5b4fc; } /* indigo-300 */
+        pre .function { color: #60a5fa; } /* blue-400 */
+        pre .decorator { color: #f0abfc; } /* fuchsia-300 */
+        pre .variable { color: #f87171; } /* red-400 */
+
+    </style>
+</head>
+<body class="bg-gray-100 p-6 sm:p-10 flex flex-col items-center min-h-screen font-sans">
+
+    <div class="canvas-container bg-white p-6 sm:p-10 rounded-xl shadow-2xl w-full max-w-5xl flex flex-col items-center">
+        <h1 class="text-3xl font-extrabold text-indigo-700 mb-8 text-center">Day 3: Caching with Redis</h1>
+        
+        <!-- LESSON THEORY SECTION -->
+        <div class="theory-section w-full mb-10 p-6 bg-gray-50 rounded-lg border border-gray-200 text-left">
+            <h2 class="text-2xl font-bold text-indigo-600 mb-4">📘 Core Concept: Caching</h2>
+            <p class="mb-4 text-gray-700">
+                A **cache** is a high-speed data storage layer (like **Redis**) that stores a subset of data, typically the most frequently accessed data. The goal is to serve data from this fast in-memory cache instead of from the (much slower) disk-based database.
+            </section>
+            <p class="mb-4 text-gray-700">
+                This strategy is called the **Cache-Aside Pattern**. The logic is: "When asked for data, first check the cache. If it's there, return it. If not, get it from the database, save it to the cache for next time, and then return it."
+            </p>
+            <ul class="list-disc list-inside text-gray-700 space-y-2">
+                <li><strong>Cache Hit:</strong> The data was found in the cache. (Fast: ~10ms)</li>
+                <li><strong>Cache Miss:</strong> The data was *not* in the cache and had to be fetched from the database. (Slow: ~200-500ms)</li>
+            </ul>
+
+            <h3 class="text-xl font-bold text-indigo-600 mt-6 mb-3">🎯 Learning Objectives (rseedh mode)</h3>
+            <div class="grid sm:grid-cols-2 gap-3 text-sm">
+                <p class="text-gray-700"><span class="font-bold text-green-700">R</span>ecognize slow database queries as a major performance bottleneck.</p>
+                <p class="text-gray-700"><span class="font-bold text-green-700">S</span>pecify the role of a cache (like Redis) as a high-speed, in-memory data store.</p>
+                <p class="text-gray-700"><span class="font-bold text-green-700">E</span>xplain the "Cache Hit" vs. "Cache Miss" data retrieval patterns.</p>
+                <p class="text-gray-700"><span class="font-bold text-green-700">E</span>xamine the "Cache-Aside" pattern for reading data.</p>
+                <p class="text-gray-700"><span class="font-bold text-green-700">D</span>emonstrate how to use Django's low-level cache API (`cache.get`, `cache.set`).</p>
+                <p class="text-gray-700"><span class="font-bold text-green-700">H</span>andle read-heavy workloads by serving data from memory instead of disk.</p>
+            </div>
+        </div>
+        <!-- END LESSON THEORY SECTION -->
+
+        <!-- DJANGO FIX SECTION -->
+        <div class="django-fix w-full mb-10 p-6 bg-blue-50 rounded-lg border border-blue-200 text-left">
+            <h2 class="text-2xl font-bold text-blue-700 mb-4">🛠️ The Django "Fix": Caching Database Queries</h2>
+            <p class="mb-4 text-gray-700">
+                <strong>The Problem:</strong> Your `product_detail` view is slow because it queries the database *every single time* the page is loaded.
+            </p>
+            <pre><span class="comment"># views.py (SLOW VERSION)</span>
+<span class="keyword">def</span> <span class="function">product_detail</span>(request, product_id):
+    <span class="comment"># This hits the DB on every single request!</span>
+    <span class="variable">product</span> = <span class="function">Product.objects.get</span>(pk=product_id) 
+    <span class="keyword">return</span> <span class="function">render</span>(request, <span class="string">'detail.html'</span>, {<span class="string">'product'</span>: product})
+</pre>
+            <p class="my-4 text-gray-700">
+                <strong>The Fix:</strong> We install `django-redis` and use Django's low-level cache API to implement the "Cache-Aside" pattern.
+            </p>
+            
+            <h3 class="text-lg font-semibold text-blue-800 mt-6 mb-2">1. Configure Cache (`settings.py`)</h3>
+            <pre><span class="variable">CACHES</span> = {
+    <span class="string">"default"</span>: {
+        <span class="string">"BACKEND"</span>: <span class="string">"django_redis.cache.RedisCache"</span>,
+        <span class="string">"LOCATION"</span>: <span class="string">"redis://127.0.0.1:6379/1"</span>,
+        <span class="string">"OPTIONS"</span>: {
+            <span class="string">"CLIENT_CLASS"</span>: <span class="string">"django_redis.client.DefaultClient"</span>,
+        }
+    }
+}
+</pre>
+
+            <h3 class="text-lg font-semibold text-blue-800 mt-6 mb-2">2. Update View with Cache Logic (`views.py`)</h3>
+            <pre><span class="keyword">from</span> django.core.cache <span class="keyword">import</span> cache
+
+<span class="keyword">def</span> <span class="function">product_detail_fast</span>(request, product_id):
+    <span class="comment"># 1. Define a unique cache key</span>
+    <span class="variable">cache_key</span> = <span class="string">f"product_detail_</span>{product_id}<span class="string">"</span>
+    
+    <span class="comment"># 2. Try to GET data from cache</span>
+    <span class="variable">product</span> = <span class="function">cache.get</span>(cache_key)
+
+    <span class="keyword">if</span> <span class="variable">product</span> <span class="keyword">is</span> <span class="variable">None</span>:
+        <span class="comment"># 3. CACHE MISS: Get from DB (slow)</span>
+        <span class="variable">product</span> = <span class="function">Product.objects.get</span>(pk=product_id)
+        
+        <span class="comment"># 4. SET data in cache for 15 mins</span>
+        <span class="function">cache.set</span>(cache_key, product, timeout=60*15)
+        
+    <span class="comment"># 5. CACHE HIT: Return fast from cache</span>
+    <span class="keyword">return</span> <span class="function">render</span>(request, <span class="string">'detail.html'</span>, {<span class="string">'product'</span>: product})
+</pre>
+        </div>
+        <!-- END DJANGO FIX SECTION -->
+
+
+        <!-- INTERACTIVE DIAGRAM -->
+        <div class="w-full p-6 bg-gray-50 rounded-lg border border-gray-200">
+            <h2 class="text-2xl font-bold text-center text-indigo-600 mb-6">Interactive Diagram: Cache-Aside Pattern</h2>
+            
+            <div class="flex flex-col items-center mb-6 p-4 bg-gray-100 border-l-4 rounded-lg w-full" id="status-box">
+                <div id="status-message" class="text-lg font-bold text-gray-700">Ready. Click a button to simulate a request.</div>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-4 mb-10">
+                <button id="btn-miss" onclick="simulateMiss()" class="flex-1 py-3 px-6 bg-red-600 text-white font-bold text-lg rounded-lg hover:bg-red-700 transition duration-200 shadow-lg transform hover:scale-105">
+                    Simulate 1st Request (Cache Miss)
+                </button>
+                <button id="btn-hit" onclick="simulateHit()" class="flex-1 py-3 px-6 bg-green-600 text-white font-bold text-lg rounded-lg hover:bg-green-700 transition duration-200 shadow-lg transform hover:scale-105" disabled>
+                    Simulate 2nd Request (Cache Hit)
+                </button>
+            </div>
+
+            <!-- Architecture Diagram -->
+            <div class="grid grid-cols-4 gap-4 w-full items-center">
+                <div id="client" class="component bg-blue-100 text-blue-800 border-blue-400">Client</div>
+                <div id="django" class="component bg-gray-100 text-gray-800 border-gray-400">Django View</div>
+                <div id="redis" class="component bg-red-100 text-red-800 border-red-400">Redis Cache</div>
+                <div id="db" class="component bg-purple-100 text-purple-800 border-purple-400">Database</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const statusBox = document.getElementById('status-box');
+        const statusMsg = document.getElementById('status-message');
+        const client = document.getElementById('client');
+        const django = document.getElementById('django');
+        const redis = document.getElementById('redis');
+        const db = document.getElementById('db');
+        const btnMiss = document.getElementById('btn-miss');
+        const btnHit = document.getElementById('btn-hit');
+        
+        let isCached = false;
+
+        function resetAll() {
+            [client, django, redis, db].forEach(el => el.classList.remove('animate-active-blue', 'animate-active-green', 'animate-active-red'));
+            btnMiss.disabled = false;
+            btnHit.disabled = isCached ? false : true;
+        }
+
+        function simulateMiss() {
+            resetAll();
+            btnMiss.disabled = true;
+            btnHit.disabled = true;
+            statusBox.className = "flex flex-col items-center mb-6 p-4 bg-red-50 border-l-4 border-red-400 rounded-lg w-full";
+            statusMsg.textContent = "Request sent...";
+            
+            // 1. Client -> Django
+            client.classList.add('animate-active-blue');
+            
+            setTimeout(() => {
+                django.classList.add('animate-active-blue');
+            }, 300);
+
+            // 2. Django -> Redis (MISS)
+            setTimeout(() => {
+                django.classList.add('animate-active-red');
+                redis.classList.add('animate-active-red');
+                statusMsg.textContent = "CACHE MISS: Data not in Redis.";
+            }, 800);
+
+            // 3. Django -> DB (SLOW)
+            setTimeout(() => {
+                django.classList.add('animate-active-red');
+                db.classList.add('animate-active-red');
+                statusMsg.textContent = "Querying Database (Slow)...";
+            }, 1500);
+
+            // 4. DB -> Django
+            setTimeout(() => {
+                db.classList.remove('animate-active-red');
+                db.classList.add('animate-active-green');
+                django.classList.add('animate-active-green');
+            }, 2500);
+
+            // 5. Django -> Redis (WRITE)
+            setTimeout(() => {
+                django.classList.add('animate-active-blue');
+                redis.classList.remove('animate-active-red');
+                redis.classList.add('animate-active-blue');
+                statusMsg.textContent = "Writing data to cache...";
+            }, 3000);
+
+            // 6. Django -> Client (Finish)
+            setTimeout(() => {
+                client.classList.add('animate-active-green');
+                statusBox.className = "flex flex-col items-center mb-6 p-4 bg-green-50 border-l-4 border-green-400 rounded-lg w-full";
+                statusMsg.textContent = "Success! (Slow: ~500ms). Data is now cached.";
+                isCached = true;
+                resetAll();
+            }, 3500);
+        }
+
+        function simulateHit() {
+            if (!isCached) {
+                statusBox.className = "flex flex-col items-center mb-6 p-4 bg-red-50 border-l-4 border-red-400 rounded-lg w-full";
+                statusMsg.textContent = "Run a (Cache Miss) request first!";
+                return;
+            }
+            resetAll();
+            btnMiss.disabled = true;
+            btnHit.disabled = true;
+            statusBox.className = "flex flex-col items-center mb-6 p-4 bg-green-50 border-l-4 border-green-400 rounded-lg w-full";
+            statusMsg.textContent = "Request sent...";
+
+            // 1. Client -> Django
+            client.classList.add('animate-active-blue');
+            
+            setTimeout(() => {
+                django.classList.add('animate-active-blue');
+            }, 300);
+
+            // 2. Django -> Redis (HIT)
+            setTimeout(() => {
+                django.classList.add('animate-active-green');
+                redis.classList.remove('animate-active-blue', 'animate-active-red'); // clear previous state
+                redis.classList.add('animate-active-green');
+                statusMsg.textContent = "CACHE HIT: Data found in Redis!";
+            }, 800);
+            
+            // 3. Django -> Client (FAST)
+            setTimeout(() => {
+                client.classList.add('animate-active-green');
+                statusMsg.textContent = "Success! (Fast: ~10ms). Served from cache.";
+                resetAll();
+            }, 1300);
+        }
+        
+        resetAll();
+    </script>
+</body>
+</html>
